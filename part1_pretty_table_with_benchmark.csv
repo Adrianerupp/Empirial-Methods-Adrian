@@ -1,0 +1,6 @@
+"Version","Start (yyyymm)","End (yyyymm)","N months","Mean return (%)","t-stat (simple)","t-stat NW(3)"
+"ALL_EW",197007,200112,378,0.171,2.31,2.23
+"ALL_VW",197007,200112,378,0.276,2.45,2.5
+"NYSE_EW",197007,200112,378,0.159,2.11,2.04
+"NYSE_VW",197007,200112,378,0.21,1.87,1.83
+"Benchmark_Table2",NA,NA,NA,0.31,4.14,NA

@@ -1,0 +1,272 @@
+---
+title: "Enterprise Book-to-Market (EBM) in Asset Pricing"
+author: "Adrian Emanuel Rupp"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+    theme: cosmo
+  pdf:
+    toc: true
+    number-sections: true
+    pdf-engine: xelatex
+    keep-tex: true
+execute:
+  echo: false
+  warning: false
+  message: false
+editor: visual
+bibliography: references.bib
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# Load packages used inside the Quarto document
+library(readr)
+library(dplyr)
+library(knitr)
+library(ggplot2)
+
+# Run the full empirical script
+# This creates all output files used below
+
+```
+
+# Abstract
+
+This seminar project studies the Enterprise Book-to-Market (EBM) signal in an asset-pricing setting. According to the tasks in the assignment, I conducted the study in the following order. First, it replicates the long-short return reported for EBM in Table 2 of @ChenZimmermann2021; second, it constructs and evaluates an EBM factor; third, it tests the factor against established benchmark models; and fourth, it studies whether EBM adds information beyond the usual Fama-French-Carhart factors @FamaFrench1993. The empirical design uses monthly data from the tidy_finance SQLite database, sorts stocks into deciles, applies a June formation rule with July-to-June holding periods, and compares dif-ferent weighting and breakpoint choices. The benchmark result from the seminar code is a Table 2 reference value of 0.31 % mean monthly return with a t-statistic of 4.14. Overall, the purpose of the paper is not only to report whether EBM “works”, but also to show how sensitive the result is to portfolio design, model choice, and comparison to existing factors.
+
+Keywords: signal-based asset pricing; factor evaluation; Enterprise Book-to-Market (EBM); factor competition Signal-based Asset Pricing
+
+# Introduction
+
+A central question in empirical finance is whether publicly available information about firms helps to predict future stock returns. The Efficient Market Hypotheses says that prices should already reflect public information. So, looking at one specific macro economical or financial predictor should not give any advantage in predicting excess returns over time. However, decades of research shows that there are some differences in average returns looking at market data. A well-known example would be the “size” factor from @FamaFrench1993. Over time, this line of work has expanded into what is often called the “factor zoo” @NeuhierlEtAl2023. Many predictors have been proposed and tested with different datasets and methods. A key lesson from this literature is that replication matters. Small implementation choices, such as sample screens, how portfolios are formed, the size and time horizon of the data sample, and how dates are aligned across tables can change the mean returns and t-statistics. Therefore, a transparent and standardized research designs, and the value of open, reproducible implementations that make clear what drives results is needed. The objective of this seminar project is to replicate a published signal-based asset-pricing result for the EBM predictor, construct the corresponding long–short factor portfolio using the prescribed formation and holding rules, and then test whether the resulting factor has additional pricing content relative to standard benchmark models. The assignment is explicitly designed as a replication and validation exercise. In empirical asset pricing, seemingly minor implementation details, such as the return definition (raw vs. excess), breakpoint conventions, sample screens, and date alignment, can affect estimated mean returns and t-statistics, even when the same underlying database is used. Consequently, documenting a transparent workflow is part of the scientific contribution because it makes deviations from published benchmark numbers interpretable and traceable.
+
+# Literature review
+
+This project is closely linked to the replication literature in empirical finance. @ChenZimmermann2021 provide an open-source framework that makes a large set of stock return predictors transparent and comparable. Their contribution is important because it shifts the discussion away from isolated anomaly findings and toward a common data and code standard. That makes replicability part of the research question: can a predictor be reproduced in a way that is close to the published benchmark, and does it still appear useful once it is tested alongside competing factors? The benchmark models in this paper are also standard in the literature. The CAPM uses only the market factor @Sharpe1964. The Fama-French three-factor model adds size and value @FamaFrench1993. The Carhart four-factor model further adds momentum @Carhart1997. These models are useful because they help separate two possibilities. One possibility is that EBM captures a truly distinct return pattern. The other possibility is that EBM mainly loads on already known factors, in which case its success may disappear once those factors are included. This part of the analysis looks at something slightly different. It does not only ask whether EBM works well by itself. It also asks whether the model becomes better when EBM is added to the usual factors mentioned above. The Gibbons-Ross-Shanken (GRS) test helps us to check this. It shows whether the factor model still makes pricing mistakes for a group of portfolios. If the model with EBM makes fewer of these mistakes than the model without EBM, then EBM is useful as an extra factor.
+
+The seminar paper therefore uses the literature in a simple way. It does not try to build a new theory of why EBM should work. Instead, it treats EBM as a candidate signal and asks whether the data support it under standard empirical tests.
+
+# Data and Methodology
+
+The empirical work is based on the seminar script and the tidy_finance SQLite database. The main R packages used are DBI, RSQLite, dplyr, dbplyr, lmtest, sandwich, broom, GRS.test, ggplot2, knitr, and kableExtra. These libraries cover database access, data wrangling, robust regression output, model testing, and the production of tables and figures.
+
+## Database Connection
+
+The script connects to the file tidy_finance.sqlite. From that database, the central signal table is crsp_monthly_signal (or crsp_monthly_signals, depending on the exact table name available). Monthly stock returns and price information are taken from CRSP-based tables. The risk-factor series come from factors_ff_monthly and factors_momentum_monthly. For the factor-4 augmentation tests, the script uses industry portfolios, with industries_30_ff_monthly being the first test set in the code. This setup is useful because it keeps the full analysis inside one common data environment. It also reduces the risk of mismatching dates, identifiers, or return definitions across separate files.
+
+## Data Challenges
+
+A challenge in the data I had to deal with was that the dataset was not fully standardized across all tables. Some tables had slightly different names, and some variables were stored under different column names. To deal with this, the code first checked which tables and columns were available and then selected the matching version. For example, it allowed for either crsp_monthly_signal or crsp_monthly_signals, and it also checked whether stock returns were stored as ret or ret_excess. Another issue concerned the date format in the CRSP monthly table. The signal data used yyyymm, but the monthly price data did not always come in a directly compatible format. To solve this, several possible date mappings were tested, and the version with the highest number of valid matches was used. This allowed the price screen to be applied consistently. Missing values were also an important problem. Observations with missing returns, missing EBM values, or missing prices were removed. This reduced the sample, but it ensured that all later tests were based on valid and comparable data. In addition, the code included an automatic scaling step because some returns and factors may be stored in percent form while others are stored as decimals. Without this adjustment, the later regression results could be misleading.
+
+## Signal Alignment and Portfolio Construction
+
+The portfolio construction required careful alignment between the EBM signal and future stock returns. Since EBM is a book-to-market type characteristic, the signal was measured in June and then used to form portfolios for the following twelve months. Returns from July to December were linked to the current year’s June signal, while returns from January to June were linked to the previous year’s June signal. This avoided look-ahead bias and followed the usual timing convention in the literature @ChenZimmermann2021. The data also created some practical issues for the sorting procedure. For the NYSE breakpoint approach, exchange information had to be available. The code therefore checked whether the exchange variable existed and used NYSE stocks to form breakpoints only when this information was present.Otherwise, the full sample sorting method was used. This ensured that the portfolio construction could still be carried out in a consistent way even wen the exchange labels were missing. For value weighted portfolios, lagged market capitalization had to be available and positive. Stocks with missing or non-positive lagged market capitalization were excluded from the value-weighted calculation so that the portfolio weights remained meaningful. A similar consistency issue appeared in the industry portfolio data used for the GRS test. Because it was not always clear whether these returns were already excess returns, the code allowed for an adjustment by subtracting the risk free rate when needed. This ensured that the factor tests were carried out on a consistent basis.
+
+# Empirical Results
+
+## Replication of Chen & Zimmermann (2021) Table 2
+
+The first empirical task is a replication exercise. The task asks if the EBM long-short portfolio can be reconstructed so that its mean return and test statistic are close to the benchmark reported in Table 2. Table 1 shows the four portfolio versions created by the code. The key outputs are the mean monthly long-short return, the simple t-statistic, and the Newey-West adjusted t-statistic.
+
+```{r}
+part1 <- read_csv("outputs/part1_pretty_table_with_benchmark.csv", show_col_types = FALSE)
+
+kable(
+  part1,
+  caption = "EBM long-short replication with Table 2 benchmark"
+)
+```
+
+Table 1 shows that the EBM long-short portfolio is positive in all four portfolio variants. This means the sign of the signal is replicated consistently across sorting methods. However, none of the four specifications fully reaches the benchmark of 0.31 % mean monthly return and a t-statistic of 4.14. The specification closest to the benchmark is ALL_VW, with a mean monthly return of 0.276 %, a simple t-statistic of 2.45, and a Newey-West t-statistic of 2.50. This is economically close in mean return, but clearly weaker in statistical strength than the benchmark. The baseline specification NYSE_VW is more conservative and produces a mean monthly return of 0.210 % with a simple t-statistic of 1.87. That means that EBM does work in the SQLite database and only partly replicates the strength reported in the reference Table 2.
+
+The gap to the benchmark is plausible in a replication setting. Small differences in the data vintage, the handling of missing observations, the price filter, the exact return definition, and the breakpoint or weighting procedure can all move the final estimate. For that reason, the weaker result should not be treated as a coding failure, but as part of the empirical finding.
+
+## Comparison to Benchmark
+
+The second step is to compare the benchmark directly to the full set of replicated versions. This part matters because it shows whether EBM is a robust signal or whether it only looks strong in one specific construction. The four portfolio versions show that the EBM result depends on how the portfolios are built. The all stock versions perform better than the NYSE breakpoint versions, and the value-weighted versions perform better than the equal-weighted versions. For example, the mean return rises from 0.171 to 0.276 % when moving from ALL_EW to ALL_VW, and from 0.159 to 0.210 % when moving from NYSE_EW to NYSE_VW. This suggests that the signal is stronger when larger firms receive more weight. The breakpoint comparison shows the same pattern. ALL_EW is slightly stronger than NYSE_EW, and ALL_VW is clearly stronger than NYSE_VW. So, using NYSE breakpoints does not improve the EBM premium in this sample. Overall, the EBM spread stays positive under all construction choices, but its size is not fully robust. The strongest result is the ALL_VW specification, while the more conservative NYSE_VW baseline is weaker. Compared with the Table 2 benchmark, ALL_VW is only slightly lower in mean return, but the drop in statistical strength is larger. The NYSE_VW version is weaker in both mean return and t-statistic.
+
+## Pricing Tests — Alpha Against Factor Models
+
+After replication, the next question is whether EBM still matters once standard factors are taken into account. This is tested with time series regressions of the EBM long-short return on three benchmark models CAPM, FF3 and FF-C4. The intercept in each regression is alpha. That means alpha is the part of the return that the benchmark model can not explain. A positive and significant alpha means the factor still has something left after controlling for known return patterns.
+
+```{r}
+alpha_tbl <- read_csv("outputs/part3A_ebm_alpha_models.csv", show_col_types = FALSE) |>
+  rename(
+    Model = model,
+    Alpha = alpha,
+    `t alpha NW` = t_alpha_nw,
+    N = n,
+    R2 = r2
+  )
+
+knitr::kable(
+  alpha_tbl,
+  caption = "Alpha of EBM under benchmark factor models"
+)
+```
+
+The alpha results show that EBM does not deliver a strong independent premium once standard factor models are used as benchmarks. Under CAPM, the alpha is 0.0021 with a Newey-West t-statistic of 1.79. This is positive, but it does not reach significance levels. After adding SMB and HML in the FF3 model, the alpha falls to 0.0012 and the t-statistic drops to 1.04. This is an important result because it suggests that part of the EBM return is absorbed by standard size and especially value information. When momentum is added in FF-C4, the alpha rises slightly to 0.0015, but the t-statistic remains weak at 1.28.
+
+The CAPM regression produces an alpha of 0.0021 with a Newey-West t-statistic of 1.79. After controlling for SMB and HML in FF3, the alpha changes to 0.0012. In the FF-C4 model, the alpha is 0.0015. The overall pattern suggests that EBM is only partly distinct from standard factors and does not generate a statistically strong alpha in this sample. The signal can still be interesting as a sorting characteristic, but the evidence is not strong enough to claim that EBM is a powerful standalone risk factor once common benchmarks are included.
+
+## Factor Augmentation and GRS test
+
+The pricing power test focuses on EBM itself. The augmentation test asks if adding EBM does improve the pricing of industry portfolios.
+
+```{r}
+grs_tbl <- read_csv("outputs/part3B_grs_summary.csv", show_col_types = FALSE) |>
+  rename(
+    Model = model,
+    `GRS statistic` = GRS_stat,
+    `p-value` = p_value,
+    T = T,
+    N = N,
+    K = K
+  )
+
+knitr::kable(
+  grs_tbl,
+  caption = "GRS comparison of FF-C4 and FF-C4 + EBM"
+)
+```
+
+The table shows that adding EBM does not help improving pricing of industry portfolios. Due to the fact that the GRS stat of FF-C4 + EBM is higher than FF-C4 and the p-values lowered from 0.2098 to 0.1525, no information was added.
+
+```{r}
+alpha_diag <- read_csv("outputs/part3B_alpha_diagnostics.csv", show_col_types = FALSE) |>
+  rename(
+    Model = model,
+    `Mean absolute alpha` = mean_abs_alpha,
+    `Share significant at 5 percent` = share_sig_5pct
+  )
+
+knitr::kable(
+  alpha_diag,
+  caption = "Alpha diagnostics for industry portfolios"
+)
+```
+
+This table shows whether adding EBM helps explain the industry portfolios better. The results do not suggest an improvement. The mean absolute alpha rises slightly from 0.00193 under FF-C4 to 0.00202 under FF-C4 + EBM, which means the average pricing error becomes a little larger, not smaller. At the same time, the share of significant alphas stays unchanged at 13.3 % in both models. This means that EBM does not clearly improve the pricing of the industry portfolios when it is added to the Carhart four-factor model @Carhart1997. In other words, the alpha diagnostics provide little evidence that EBM adds useful explanatory power in this test.
+
+## Factor competition
+
+The factor competition section examines how much of EBM overlaps with the standard factors. This is done in three ways: correlations, a spanning regression of EBM on FF-C4, and reverse regressions of each Fama-French factor on EBM plus the remaining factors. The spanning regression is: EBM_t = alpha + b_M MKT_t + b_S SMB_t + b_H HML_t + b_Mom MOM_t + error_t If EBM is largely explained by FF-C4, the regression should have a high R² and the intercept should be close to zero. If EBM is not well spanned, the fit should be weaker and the intercept may remain economically meaningful.
+
+```{r}
+corr_tbl <- read_csv("outputs/part4_factor_competition_correlations.csv", show_col_types = FALSE) |>
+  rename(
+    `Variable 1` = var1,
+    `Variable 2` = var2,
+    Correlation = corr,
+    N = n,
+    `p-value` = pval
+  )
+
+knitr::kable(
+  corr_tbl,
+  caption = "Correlations between EBM and benchmark factors"
+)
+```
+
+The factor competition results show that EBM overlaps with standard factors only in a limited and selective way. The correlation matrix shows almost no relation with the market factor, SMB, or momentum. The only clearly visible connection is with HML, where the correlation is 0.177 and statistically significant.
+
+```{r}
+span_coeffs <- read_csv("outputs/part4_spanning_coeffs_ebm_on_ffc4.csv", show_col_types = FALSE) |>
+  rename(
+    Term = term,
+    Estimate = estimate,
+    `SE NW` = se_nw,
+    `t NW` = t_nw,
+    `p-value` = p_value
+  )
+
+knitr::kable(
+  span_coeffs,
+  caption = "Spanning regression coefficients"
+)
+```
+
+The spanning regression strengthens this interpretation. The intercept is small and not significant, while only the HML loading is significant at conventional levels. The coefficients on MKT-RF, SMB, and MOM are all statistically weak. At the same time, the model explains only about 6.1 % of the time series variation in EBM, which means that FF-C4 does not fully span the factor.
+
+```{r}
+rev_tbl <- read_csv("outputs/part4_reverse_regressions_ff_on_ebm.csv", show_col_types = FALSE) |>
+  rename(
+    `Dependent factor` = dep_factor,
+    `Beta EBM` = beta_ebm,
+    `t EBM NW` = t_ebm_nw,
+    `p-value` = p_ebm,
+    R2 = R2,
+    T = T
+  )
+
+knitr::kable(
+  rev_tbl,
+  caption = "Reverse regressions of benchmark factors on EBM"
+)
+```
+
+The reverse regressions refine this conclusion further. HML loads positively and significantly on EBM, with a beta of 0.2159 and a t-statistic of 2.95, while the other factors do not show significant loadings. This means that the main overlap of EBM is with the value dimension. Even so, the earlier alpha and GRS results show that this remaining independent variation is not strong enough to make EBM a convincing addition to the benchmark pricing model.
+
+## Portfolio Performance
+
+The following set of figures provides a visual assessment of the economic behaviour of the baseline NYSE_VW EBM factor over time. Taken together, the three plots confirm that the factor is positive on average, but they also show that its performance is uneven and subject to meaningful temporary losses.
+
+```{r}
+#| fig-cap: "Figure 1. Cumulative wealth of the EBM long-short factor"
+#| out-width: "100%"
+
+knitr::include_graphics("outputs/part2_cum_wealth_NYSE_VW.png")
+```
+
+Figure 1 presents the cumulative wealth series of the EBM long-short factor. The series follows a clear upward trend over the sample period, which is consistent with the positive mean return reported earlier. Starting from a value of 1, cumulative wealth rises to a level above two by the end of the sample. At the same time, the path is not smooth. The strongest increase occurs in the mid 1980s, while later years are characterized by greater fluctuation and several temporary setbacks. This indicates that the long-run profitability of the factor is not driven by a perfectly steady return pattern, but by a combination of gradual gains and stronger performance episodes.
+
+```{r}
+#| fig-cap: "Figure 2. Drawdown of the EBM long-short factor"
+#| out-width: "100%"
+
+knitr::include_graphics("outputs/part2_drawdown_NYSE_VW.png")
+```
+
+Figure 2 shows the drawdown profile of the same strategy. The factor experiences several periods of decline, with the largest drawdown reaching approximately 25 to 26 percent in the early 1990s. A further notable setback appears close to the end of the sample. These drawdowns are not large enough to overturn the positive long-run pattern, but they do show that the factor would have been difficult to hold continuously without periods of disappointment. In this sense, the figure complements the return statis-tics by showing that average profitability comes with non negligible interim risk.
+
+```{r}
+#| fig-cap: "Figure 3. Mean monthly return by EBM decile"
+#| out-width: "100%"
+
+knitr::include_graphics("outputs/part2_decile_means_NYSE_VW.png")
+```
+
+Figure 3 reports the mean monthly return across the ten EBM deciles. The overall pattern is upward, which is consistent with the interpretation of EBM as a return related characteristic. Higher EBM portfolios generally earn higher average returns than lower EBM portfolios, and the upper deciles clearly dominate most of the lower and middle deciles. However, the pattern is not perfectly monotonic, since the lowest decile is not the weakest portfolio in the distribution. This suggests that the signal is mainly reflected in comparatively strong returns among high EBM stocks, rather than in a perfectly smooth increase from decile one to decile ten. Overall, the graphical evidence is consistent with the earlier table based results. The EBM factor generates positive cumulative performance and a generally supportive decile pattern, but its return path is uneven and involves meaningful drawdowns. The figures therefore support the view that the signal is economically relevant, while also highlighting that its realized performance is not uniformly stable over time.
+
+# Limitations
+
+This paper covers the required core parts of the seminar assignment, but some limitations are important. First, the voluntary Fama-MacBeth analysis is not included. The paper therefore focuses on the main required tasks: replication, factor construction, pricing tests, factor augmentation, and factor competition. Second, the replication results depend on how the portfolios are built. The EBM spread stays positive in all four versions, but its strength changes with the weighting method and the breakpoint choice. This means the result is not one fixed number, but depends partly on the portfolio design. Third, the pricing and augmentation tests do not provide strong evidence that EBM is a clearly independent factor. The alpha remains positive, but it is statistically weak once standard factors are included. In the augmentation tests, the GRS result improves only slightly, while the alpha diagnostics do not improve. Finally, the analysis is based on one historical sample and does not include transaction costs or out-of-sample testing. For that reason, the results should be read as evidence for this seminar setting, not as proof that the strategy would work equally well in all other settings.
+
+# Discussion
+
+The results give a balanced picture of the EBM signal. The first main finding is that the replication works in direction, but not fully in strength. All four portfolio versions produce a positive long-short return, so the basic idea behind the signal is supported. At the same time, the results remain below the Table 2 benchmark, especially for the conservative NYSE value-weighted version. This means the replication is successful, but only partial. The second main finding is that EBM is economically meaningful, but not especially smooth. The cumulative wealth plot shows positive long-run performance, and the decile plot broadly supports the signal, since high-EBM stocks tend to earn higher returns than low-EBM stocks. However, the path over time is uneven and includes notable drawdowns, and the decile pattern is not perfectly monotonic. So the signal works, but not in a perfectly stable way. The third main finding comes from the pricing tests. The CAPM alpha is positive, but it becomes smaller once SMB, HML, and momentum are included. This suggests that part of the EBM premium overlaps with known factor patterns, especially value related information. The factor-competition results point in the same direction, since EBM is most clearly related to HML. This interpretation also fits the broader literature. The positive long-short spread is consistent with the idea in Chen and Zimmermann that EBM contains useful return information. However, the weaker replication and the overlap with HML suggest that EBM should be seen more as a refined value-style signal than as a completely separate return dimension. In other words, EBM appears informative, but its contribution beyond the standard Fama-French-Carhart framework is limited in this sample. The augmentation results support this cautious view. Adding EBM to FF-C4 leads to only a small improvement in the GRS test, while the alpha diagnostics do not improve. Taken together, the evidence suggests that EBM is not a failed signal, but it is also not a clearly dominant new factor. In this seminar setting, it looks most convincing as a value-related characteristic with positive return content, but only limited additional pricing power.
+
+# Conclusion
+
+This paper examined the Enterprise Book-to-Market signal in the asset pricing framework of the seminar assignment. The analysis replicated the long-short return, evaluated the factor, tested its alpha against benchmark models, studied factor augmentation, and examined factor competition. The main conclusion is that EBM works in a limited but meaningful sense. The signal produces a positive long-short return across all portfolio versions, so the return spread is robust in sign. However, the replicated results do not fully match the strength of the published benchmark, especially under the NYSE value-weighted specification. The pricing tests lead to a more cautious conclusion. EBM does not show a strong independent alpha once standard factor models are included, and the augmentation tests provide only weak support for EBM as an additional broad pricing factor. The competition results also suggest overlap with existing value-related factors, especially HML. Overall, EBM should be viewed here as a useful value-style signal with positive return content, but not as a clearly strong standalone factor in the broader asset pricing sense. The seminar paper evidence therefore supports a careful conclusion: EBM is economically interpretable and empirically relevant, but its extra contribution beyond established factors is limited in this sample.
+
+# List of aids
+
+KI-Tool, Used for , Affected sections ChatGPT Linguistic revision, reword-ing, structuring of text pas-sages, translation of individual terms between German and English, and proofreading for style, clarity, and grammar Entire manuscript (language and style review), especially Abstract, Introduction, Litera-ture Review, Chapter 3, Chap-ter 4, Section 5 Limitations, Section 6 Discussion, Section 7 Conclusion ChatGPT Support in programming, de-bugging, and explaining em-pirical steps in R; help with phrasing the interpretation of results Chapter 3 Chapter 4 ChatGPT Comparing and validating my thoughts and insights on the re-search topic and content. Chapter 3 Chapter 4 R Data preparation, portfolio con-struction, statistical analysis, regressions, GRS test, correla-tions, tables, and figures Chapter 4
+
+# List of figures
+
+Figure 1: Cumulative Wealth of EBM ................................................................................. 10 Figure 2: Drawdown ................................................................................................. 11 Figure 3: Average EBM return by decile ............................................................................. 11
+
+#List of tables Table 1: EBM long-short replication results ......................................................................... 6 Table 2: Alpha of EB; under benchmark models ........................................................................ 7 Table 3: GRS comparison ............................................................................................. 8 Table 4: Alpha diagnostics for industry portfolios .................................................................. 8 Table 5: Correlations between EBM and benchmark factors ............................................................. 9 Table 6: Spanning regression of EMB on FF-C4 ........................................................................ 9 Table 7: Reverse Regression: each benchmark factor against EBM ...................................................... 9
+
+# List of abbrevations
+
+CAPM Capital Asset Pricing Model CRSP Center for Research in Security Prices NYSE New York Stock Exchange EBM Enterprise Book-to-Market ALL_VW All-stock breakpoints, value-weighted ALL_EW All-stock breakpoints, equally weighted NYSE_VW NYSE breakpoints, value-weighted FF3 Fama-French Three-Factor Model FF-C4 Fama-French-Carhart Four-Factor Model GRS Gibbons-Ross-Shanken test HML High Minus Low MKT-RF Market excess return (market return minus risk-free rate) SMB Small Minus Big MOM Momentum
+
+------------------------------------------------------------------------
